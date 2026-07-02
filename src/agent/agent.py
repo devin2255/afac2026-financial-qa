@@ -367,7 +367,6 @@ class FinancialQAAgent:
 
         verdicts = {}
         for opt_letter, opt_text in options.items():
-            # 针对单个选项生成证据
             # 构建仅包含此选项的假问题
             mock_question = {
                 "question": question["question"],
@@ -401,11 +400,6 @@ class FinancialQAAgent:
             except Exception:
                 verdicts[opt_letter] = False
                 self.memory.add_memory(f"选项 {opt_letter}: (解析失败)")
-                
-            # 短路逻辑 (Short-Circuiting)
-            # 如果是单选题且确定了选项为 True，可以直接跳过后续选项
-            if answer_format in ("mcq", "tf") and verdicts[opt_letter]:
-                return opt_letter
                 
         # 最终汇总判定
         final_prompt = self.prompt_builder.build_dynamic_final_prompt(

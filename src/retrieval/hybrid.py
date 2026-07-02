@@ -51,12 +51,32 @@ class SearchResult:
 
 
 def extract_query_terms(query: str) -> list[str]:
-    """Extract searchable terms while preserving numbers and clause labels."""
+    """Extract searchable terms using N-grams for Chinese and regex for others."""
     terms: list[str] = []
-    for match in TOKEN_RE.finditer(query):
+    
+    # Match numbers, percentages, articles, and English words
+    for match in re.finditer(r"\d+(?:\.\d+)?%?|第[一二三四五六七八九十百千万\d]+[章节条款]?|[A-Za-z][A-Za-z0-9_.-]*", query):
         term = match.group(0).strip()
         if len(term) >= 2 and term not in terms:
             terms.append(term)
+            
+    # Match Chinese characters and generate 2-grams and 3-grams
+    for match in re.finditer(r"[\u4e00-\u9fff]{2,}", query):
+        chunk = match.group(0)
+        # Add the whole chunk if it's short
+        if len(chunk) <= 4:
+            if chunk not in terms:
+                terms.append(chunk)
+        # Add bigrams
+        for i in range(len(chunk) - 1):
+            bg = chunk[i:i+2]
+            if bg not in terms:
+                terms.append(bg)
+        # Add trigrams
+        for i in range(len(chunk) - 2):
+            tg = chunk[i:i+3]
+            if tg not in terms:
+                terms.append(tg)
 
     for term in DOMAIN_TERMS:
         if term in query and term not in terms:
@@ -153,8 +173,13 @@ class HybridRetriever:
             if text_hits == 0 and heading_hits == 0:
                 continue
             matched.append(term)
-            score += text_hits * 2.0
-            score += heading_hits * 4.0
+            
+            # Use term frequency saturation to prevent single-term dominance (like BM25)
+            tf_text = text_hits / (text_hits + 2.0)
+            tf_heading = heading_hits / (heading_hits + 1.0)
+            
+            score += tf_text * 4.0
+            score += tf_heading * 4.0
             if any(ch.isdigit() for ch in term):
                 score += 3.0
             if term in DOMAIN_TERMS:
@@ -162,5 +187,5 @@ class HybridRetriever:
 
         unique_matches = len(set(matched))
         if unique_matches > 1:
-            score += unique_matches * 0.75
+            score += unique_matches * 1.5
         return score, matched

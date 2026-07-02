@@ -167,10 +167,23 @@ def _extract_terms(text: str) -> set[str]:
     for domain_term in DOMAIN_TERMS:
         if domain_term in text:
             terms.add(domain_term)
-    for match in TERM_RE.finditer(text):
+    
+    # Match numbers, English words
+    for match in re.finditer(r"20\d{2}|[-+]?\d+(?:\.\d+)?|[A-Za-z]+", text):
         term = match.group(0).strip()
         if len(term) >= 2:
             terms.add(term)
+            
+    # Extract 2-grams and 3-grams from Chinese blocks
+    for match in re.finditer(r"[\u4e00-\u9fff]{2,}", text):
+        chunk = match.group(0)
+        if len(chunk) <= 4:
+            terms.add(chunk)
+        for i in range(len(chunk) - 1):
+            terms.add(chunk[i:i+2])
+        for i in range(len(chunk) - 2):
+            terms.add(chunk[i:i+3])
+            
     return terms
 
 

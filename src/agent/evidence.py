@@ -110,14 +110,11 @@ class EvidenceBuilder:
         return EvidencePacket(qid=str(question.get("qid", "")), options=option_map)
 
     def _build_query(self, question: dict, option_text: str) -> str:
-        domain = str(question.get("domain", ""))
-        hints = " ".join(DOMAIN_QUERY_HINTS.get(domain, []))
         return " ".join(
             part
             for part in [
                 str(question.get("question", "")),
                 option_text,
-                hints,
             ]
             if part
         )
