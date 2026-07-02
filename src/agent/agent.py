@@ -90,6 +90,7 @@ class PromptBuilder:
         question: Dict,
         evidence: List[Evidence],
         context_manager: Optional[ContextManager] = None,
+        structured_facts: Optional[List[StructuredFactItem]] = None,
     ) -> str:
         """构建单题问答提示词"""
         # 拼接文档内容，对每篇文档单独截断
@@ -106,6 +107,8 @@ class PromptBuilder:
             [f"{k}. {v}" for k, v in question.get("options", {}).items()]
         )
 
+        structured_context = self._format_structured_facts(structured_facts or [])
+
         prompt = (
             "你是一位金融文档分析专家。请根据以下提供的文档内容，回答问题。\n"
             "要求：\n"
@@ -113,6 +116,7 @@ class PromptBuilder:
             "2. 对每个选项进行独立判断\n"
             "3. 只输出最终答案字母，不要解释过程\n"
             "4. 多选题答案按字母顺序排列，不加分隔符\n\n"
+            f"{structured_context}"
             f"{context}\n\n"
             f"问题：{question['question']}\n\n"
             f"选项：\n{options_text}\n\n"
@@ -125,6 +129,7 @@ class PromptBuilder:
         question: Dict,
         evidence_packet: EvidencePacket,
         structured_facts: Optional[List[StructuredFactItem]] = None,
+        documents: Dict[str, str] = None,
     ) -> str:
         """构建基于选项级证据包的问答提示词。"""
         options_text = "\n".join(
@@ -154,7 +159,7 @@ class PromptBuilder:
             "3. 只输出一行 JSON，不要输出解释或 Markdown。\n"
             f"4. {format_rule}\n\n"
             f"{structured_context}"
-            f"{evidence_packet.to_context()}\n\n"
+            f"{evidence_packet.to_context(documents=documents)}\n\n"
             f"问题：{question['question']}\n\n"
             f"选项：\n{options_text}\n\n"
             "答案："
@@ -167,8 +172,11 @@ class PromptBuilder:
         option_text: str,
         evidence_packet: EvidencePacket,
         working_memory: str,
+        structured_facts: Optional[List[StructuredFactItem]] = None,
+        documents: Dict[str, str] = None,
     ) -> str:
         """构建动态记忆下，单选项评估提示词"""
+        structured_context = self._format_structured_facts(structured_facts or [])
         return (
             f"你是一位金融文档分析专家。请仅依据提供的证据包，评估问题中的选项 {option_letter} 是否正确。\n"
             "要求：\n"
@@ -176,7 +184,8 @@ class PromptBuilder:
             '2. JSON 格式：{"verdict": true/false, "extracted_fact": "一句话概括支撑该结论的最核心事实证据"}\n'
             "3. 如果证据不足以支持，判为 false，并提取说明未找到的依据。\n\n"
             f"【当前工作记忆】\n{working_memory}\n\n"
-            f"{evidence_packet.to_context()}\n\n"
+            f"{structured_context}"
+            f"{evidence_packet.to_context(documents=documents)}\n\n"
             f"问题：{question['question']}\n"
             f"当前评估选项：{option_letter}. {option_text}\n\n"
             "评估结果 JSON："
@@ -359,6 +368,7 @@ class FinancialQAAgent:
         question: Dict,
         documents: Dict[str, str],
         token_usage_stats: TokenUsage,
+        structured_facts: Optional[List[StructuredFactItem]] = None,
     ) -> str:
         """多轮动态记忆压缩评估选项"""
         options = question.get("options", {})
@@ -381,6 +391,8 @@ class FinancialQAAgent:
                 option_text=opt_text,
                 evidence_packet=evidence_packet,
                 working_memory=self.memory.get_compressed_memory(),
+                structured_facts=structured_facts,
+                documents=documents,
             )
             prompt = self.context_manager.truncate(prompt)
             
@@ -418,6 +430,7 @@ class FinancialQAAgent:
         question: Dict,
     ) -> Tuple[str, List[Evidence], Dict]:
         """回答单个问题，返回 (答案, 证据, Token 统计)"""
+        domain = question.get("domain", "")
         # 1. 加载证据
         evidence = self._load_evidence(question)
 
@@ -432,14 +445,16 @@ class FinancialQAAgent:
         retry_count = 0
         
         if self.use_dynamic_memory and self.use_retrieval and documents:
-            answer = self._answer_with_dynamic_memory(question, documents, token_usage_stats)
+            structured_facts = self._load_structured_facts_for_question(question)
+            answer = self._answer_with_dynamic_memory(question, documents, token_usage_stats, structured_facts)
         else:
             if self.use_retrieval and documents:
                 evidence_packet = self.evidence_builder.build(question, documents)
                 structured_facts = self._load_structured_facts_for_question(question)
-                prompt = self.prompt_builder.build_evidence_prompt(question, evidence_packet, structured_facts)
+                prompt = self.prompt_builder.build_evidence_prompt(question, evidence_packet, structured_facts, documents)
             else:
-                prompt = self.prompt_builder.build_prompt(question, evidence, self.context_manager)
+                structured_facts = self._load_structured_facts_for_question(question)
+                prompt = self.prompt_builder.build_prompt(question, evidence, self.context_manager, structured_facts)
             prompt = self.context_manager.truncate(prompt)
     
             # 3. 调用 LLM（带重试），直接输出文本答案
@@ -458,9 +473,10 @@ class FinancialQAAgent:
                 if self.use_retrieval and documents:
                     evidence_packet = self.evidence_builder.build(question, documents)
                     structured_facts = self._load_structured_facts_for_question(question)
-                    prompt = self.prompt_builder.build_evidence_prompt(question, evidence_packet, structured_facts)
+                    prompt = self.prompt_builder.build_evidence_prompt(question, evidence_packet, structured_facts, documents)
                 else:
-                    prompt = self.prompt_builder.build_prompt(question, evidence, self.context_manager)
+                    structured_facts = self._load_structured_facts_for_question(question)
+                    prompt = self.prompt_builder.build_prompt(question, evidence, self.context_manager, structured_facts)
                 prompt = self.context_manager.truncate(prompt)
                 response = self.llm.chat([{"role": "user", "content": prompt}], max_tokens=4096)
                 self.context_manager.max_doc_chars = old_max

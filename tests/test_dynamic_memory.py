@@ -36,14 +36,18 @@ class DynamicMemoryTests(unittest.TestCase):
         mock_response_B.usage.prompt_tokens = 10
         mock_response_B.usage.completion_tokens = 10
 
-        self.llm_mock.chat.side_effect = [mock_response_A, mock_response_B]
+        mock_response_final = MagicMock()
+        mock_response_final.content = '{"answer": "B"}'
+        mock_response_final.usage.prompt_tokens = 10
+        mock_response_final.usage.completion_tokens = 10
+
+        self.llm_mock.chat.side_effect = [mock_response_A, mock_response_B, mock_response_final]
 
         token_usage = TokenUsage()
-        ans = self.agent._answer_with_dynamic_memory(question, documents, token_usage)
+        ans = self.agent._answer_with_dynamic_memory(question, documents, token_usage, None)
         
-        # It should short-circuit at B and return "B" because it is mcq and B is true
         self.assertEqual(ans, "B")
-        self.assertEqual(self.llm_mock.chat.call_count, 2)
+        self.assertEqual(self.llm_mock.chat.call_count, 3)
         
         memories = self.agent.memory.working_memory
         self.assertIn("选项 A: First is wrong", memories)
@@ -77,7 +81,7 @@ class DynamicMemoryTests(unittest.TestCase):
         self.llm_mock.chat.side_effect = [mock_response_A, mock_response_B, mock_response_final]
 
         token_usage = TokenUsage()
-        ans = self.agent._answer_with_dynamic_memory(question, documents, token_usage)
+        ans = self.agent._answer_with_dynamic_memory(question, documents, token_usage, None)
         
         self.assertEqual(ans, "AB")
         self.assertEqual(self.llm_mock.chat.call_count, 3)

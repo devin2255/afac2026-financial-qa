@@ -50,8 +50,16 @@ class EvidencePacket:
                 items.append(item)
         return items
 
-    def to_context(self, max_item_chars: int = 900) -> str:
+    def to_context(self, documents: Mapping[str, str] = None, max_item_chars: int = 900) -> str:
         lines = [f"题目证据包：{self.qid}"]
+        
+        if documents:
+            lines.append("【各文档开头/标题信息】")
+            for doc_id, text in documents.items():
+                title_info = text[:200].replace('\n', ' ').strip()
+                lines.append(f"文档 {doc_id}: {title_info}")
+            lines.append("")
+
         index_by_chunk = {item.chunk_id: idx + 1 for idx, item in enumerate(self.unique_items())}
 
         for option in sorted(self.options):
@@ -93,7 +101,8 @@ class EvidenceBuilder:
         option_map: dict[str, OptionEvidence] = {}
         for option, option_text in sorted(question.get("options", {}).items()):
             query = self._build_query(question, str(option_text))
-            results = retriever.search(query, top_k=self.top_k_per_option)
+            # Retrieving enough chunks across all docs: use top_k_per_doc=3
+            results = retriever.search(query, top_k=len(documents) * 3, top_k_per_doc=3)
             items = tuple(
                 EvidenceItem(
                     doc_id=result.chunk.doc_id,

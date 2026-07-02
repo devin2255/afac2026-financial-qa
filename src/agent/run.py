@@ -86,8 +86,10 @@ def main():
     else:
         questions = all_questions
 
-    # 运行 Agent（并发）
+    # If the user sets use_dynamic_memory to False to save tokens
     agent = FinancialQAAgent(config)
+    agent.use_dynamic_memory = False
+    
     results = {}
 
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
@@ -123,6 +125,20 @@ def main():
             }
 
     # 统计
+    # 先运行后处理规则
+    from scripts.apply_rule_answers import apply_contract_rules
+    from src.structure.schema import read_jsonl
+    try:
+        facts_path = Path(config["data"].get("structured_facts_path", "output/structured_facts/all.jsonl"))
+        if facts_path.exists():
+            facts = read_jsonl(facts_path)
+            # transform questions format for rule solver
+            q_map = {q["qid"]: q for q in all_questions}
+            results, changed = apply_contract_rules(results, q_map, facts)
+            logger.info(f"后处理规则: 已更新 {changed} 道 financial_contracts 题目答案")
+    except Exception as e:
+        logger.warning(f"运行后处理规则失败: {e}")
+
     total_prompt = sum(r.get("prompt_tokens", 0) for r in results.values())
     total_completion = sum(r.get("completion_tokens", 0) for r in results.values())
     total_tokens = sum(r.get("total_tokens", 0) for r in results.values())

@@ -51,7 +51,7 @@ class SearchResult:
 
 
 def extract_query_terms(query: str) -> list[str]:
-    """Extract searchable terms using N-grams for Chinese and regex for others."""
+    """Extract searchable terms using split-by-stopwords and n-grams."""
     terms: list[str] = []
     
     # Match numbers, percentages, articles, and English words
@@ -60,23 +60,23 @@ def extract_query_terms(query: str) -> list[str]:
         if len(term) >= 2 and term not in terms:
             terms.append(term)
             
-    # Match Chinese characters and generate 2-grams and 3-grams
-    for match in re.finditer(r"[\u4e00-\u9fff]{2,}", query):
-        chunk = match.group(0)
-        # Add the whole chunk if it's short
-        if len(chunk) <= 4:
-            if chunk not in terms:
-                terms.append(chunk)
-        # Add bigrams
-        for i in range(len(chunk) - 1):
-            bg = chunk[i:i+2]
-            if bg not in terms:
-                terms.append(bg)
-        # Add trigrams
-        for i in range(len(chunk) - 2):
-            tg = chunk[i:i+3]
-            if tg not in terms:
-                terms.append(tg)
+    # Split Chinese text by stop words/punctuation and add as terms
+    stops = r"[^\u4e00-\u9fff]+|[的了和在中是与及对于为或者，。？！、：；（）《》“”‘’]"
+    phrases = re.split(stops, query)
+    for phrase in phrases:
+        phrase = phrase.strip()
+        if len(phrase) >= 2 and phrase not in terms:
+            terms.append(phrase)
+            # Add sliding window sub-phrases of length 3 and 4 to help fuzzy matching
+            if len(phrase) >= 4:
+                for i in range(len(phrase) - 2):
+                    sub = phrase[i:i+3]
+                    if sub not in terms:
+                        terms.append(sub)
+                for i in range(len(phrase) - 3):
+                    sub = phrase[i:i+4]
+                    if sub not in terms:
+                        terms.append(sub)
 
     for term in DOMAIN_TERMS:
         if term in query and term not in terms:
@@ -150,15 +150,26 @@ class HybridRetriever:
     def __init__(self, chunks: Iterable[DocumentChunk]) -> None:
         self.chunks = list(chunks)
 
-    def search(self, query: str, top_k: int = 5) -> list[SearchResult]:
+    def search(self, query: str, top_k: int = 5, top_k_per_doc: int = 3) -> list[SearchResult]:
         terms = extract_query_terms(query)
         results: list[SearchResult] = []
         for chunk in self.chunks:
             score, matched = self._score(chunk, terms)
             if score > 0:
                 results.append(SearchResult(chunk=chunk, score=score, matched_terms=tuple(matched)))
-        results.sort(key=lambda item: (-item.score, item.chunk.chunk_id))
-        return results[:top_k]
+        
+        # Group by doc_id to ensure diversity
+        doc_results: dict[str, list[SearchResult]] = {}
+        for r in results:
+            doc_results.setdefault(r.chunk.doc_id, []).append(r)
+            
+        final_results = []
+        for doc_id, doc_list in doc_results.items():
+            doc_list.sort(key=lambda item: (-item.score, item.chunk.chunk_id))
+            final_results.extend(doc_list[:top_k_per_doc])
+            
+        final_results.sort(key=lambda item: (-item.score, item.chunk.chunk_id))
+        return final_results[:top_k]
 
     def _score(self, chunk: DocumentChunk, terms: list[str]) -> tuple[float, list[str]]:
         text = chunk.text.lower()
@@ -178,12 +189,15 @@ class HybridRetriever:
             tf_text = text_hits / (text_hits + 2.0)
             tf_heading = heading_hits / (heading_hits + 1.0)
             
-            score += tf_text * 4.0
-            score += tf_heading * 4.0
-            if any(ch.isdigit() for ch in term):
-                score += 3.0
+            # Keywords and domain terms are more important than pure numbers
+            weight = 3.0
             if term in DOMAIN_TERMS:
-                score += 1.5
+                weight = 6.0
+            elif any(ch.isdigit() for ch in term):
+                weight = 1.0  # Numbers are helpful but shouldn't overpower semantic terms
+                
+            score += tf_text * weight
+            score += tf_heading * weight
 
         unique_matches = len(set(matched))
         if unique_matches > 1:

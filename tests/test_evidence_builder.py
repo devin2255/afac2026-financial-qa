@@ -41,7 +41,7 @@ class EvidenceBuilderTests(unittest.TestCase):
         self.assertEqual(item.doc_id, "csrc_0035_att1")
         self.assertTrue(item.chunk_id.startswith("csrc_0035_att1#"))
         self.assertGreater(item.score, 0)
-        self.assertIn("董事会的报告", item.text)
+        self.assertIn("审议批准董事会", item.text)
 
     def test_deduplicates_repeated_chunks_in_context(self):
         question = {
