@@ -139,10 +139,10 @@ class PromptBuilder:
         if answer_format == "multi":
             format_rule = (
                 "多选题必须逐项判断 A/B/C/D，漏选和多选都不得分。"
-                "没有直接证据支持的选项必须判为 false；不要为了避免漏选而选择全部选项。"
+                "如果没有直接证据支持某个选项，该选项必须判为 false。"
                 "请返回 JSON："
                 '{"A": true/false, "B": true/false, "C": true/false, "D": true/false, "answer": "按字母顺序排列"}。'
-                "answer 只能由所有 verdict 为 true 的选项字母组成。"
+                "answer 只能由所有 true 的选项字母组成。"
             )
         elif answer_format == "tf":
             format_rule = '判断题：返回 JSON，如 {"answer": "A"} 或 {"answer": "B"}，以题目选项含义为准。'
@@ -352,6 +352,10 @@ class FinancialQAAgent:
         domain = question["domain"]
         doc_ids = question.get("doc_ids", [])
         evidence = []
+        # Fallback to B split behavior if doc_ids is missing
+        if not doc_ids:
+            return self._load_evidence_b(question)
+            
         for doc_id in doc_ids:
             content = self._read_document(domain, doc_id)
             evidence.append(
@@ -362,6 +366,12 @@ class FinancialQAAgent:
                 )
             )
         return evidence
+
+    def _load_evidence_b(self, question: Dict) -> List[Evidence]:
+        """为 B 组检索候选文档。目前 B 组不支持盲搜，所以返回空或通过额外机制加载。"""
+        # 如果需要跑 B 组，这里可以通过检索系统去全部文档中寻找
+        # TODO: Implement B split global retrieval
+        return []
 
     def _answer_with_dynamic_memory(
         self,
@@ -443,8 +453,13 @@ class FinancialQAAgent:
         
         token_usage_stats = TokenUsage()
         retry_count = 0
+        answer_format = question.get("answer_format", "mcq")
         
-        if self.use_dynamic_memory and self.use_retrieval and documents:
+        # 对多选题开启多轮动态推理（如果整体被关闭，但针对多选我们强制开启以保证准确率）
+        is_multi = (answer_format == "multi")
+        should_use_dynamic = self.use_dynamic_memory or (is_multi and self.use_retrieval)
+        
+        if should_use_dynamic and documents:
             structured_facts = self._load_structured_facts_for_question(question)
             answer = self._answer_with_dynamic_memory(question, documents, token_usage_stats, structured_facts)
         else:
@@ -517,7 +532,11 @@ class FinancialQAAgent:
         """从 LLM 响应文本中解析答案"""
 
         raw = (response.content or "").strip()
-        raw_answer = self._extract_json_answer(raw, answer_format) or raw
+        print(f"DEBUG LLM OUTPUT: {raw}")
+        raw_answer = self._extract_json_answer(raw, answer_format)
+        if not raw_answer:
+            raw_answer = raw
+            
         answer = normalize_answer(raw_answer, answer_format)
         try:
             AnswerValidator.validate(answer, answer_format)
@@ -527,8 +546,19 @@ class FinancialQAAgent:
 
     def _extract_json_answer(self, raw: str, answer_format: str = "mcq") -> str:
         """优先从 JSON 输出中提取 answer 字段。"""
+        raw_json = raw.strip()
+        if raw_json.startswith("```json"):
+            raw_json = raw_json[7:-3].strip()
+        elif raw_json.startswith("```"):
+            raw_json = raw_json[3:-3].strip()
+            
+        if "{" in raw_json and "}" in raw_json:
+            start = raw_json.find("{")
+            end = raw_json.rfind("}") + 1
+            raw_json = raw_json[start:end]
+            
         try:
-            data = json.loads(raw)
+            data = json.loads(raw_json)
         except json.JSONDecodeError:
             return ""
         if not isinstance(data, dict):

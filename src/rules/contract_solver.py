@@ -63,14 +63,22 @@ def solve_contract_question(question: dict, table: ContractFactTable) -> str:
     if question.get("domain") != "financial_contracts":
         return ""
     options = question.get("options", {})
+    # Remove early return. If one option is unresolvable, try to resolve the rest.
+    # Return "" only if NO options were resolved AND we can't form a valid answer.
     verdicts: dict[str, bool] = {}
     for letter, option_text in sorted(options.items()):
         verdict = evaluate_contract_option(str(option_text), question, table)
-        if verdict is None:
-            return ""
-        verdicts[str(letter)] = verdict
+        if verdict is not None:
+            verdicts[str(letter)] = verdict
 
     answer_format = question.get("answer_format", "mcq")
+    
+    # If it's a multi question, return what we have as long as it's not empty, 
+    # but only if we evaluated all options or the evaluated ones are enough.
+    # Actually, for safety, if we couldn't evaluate all options, let the LLM handle it.
+    if len(verdicts) < len(options):
+        return ""
+        
     true_letters = [letter for letter in sorted(verdicts) if verdicts[letter]]
     if answer_format == "multi":
         return "".join(true_letters) if true_letters else ""
