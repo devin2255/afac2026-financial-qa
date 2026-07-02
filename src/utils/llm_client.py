@@ -19,7 +19,19 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from openai import OpenAI, APIStatusError, APITimeoutError, APIConnectionError
+try:
+    from openai import OpenAI, APIStatusError, APITimeoutError, APIConnectionError
+except ImportError:  # pragma: no cover - exercised in dependency-light tests
+    OpenAI = None
+
+    class APIStatusError(Exception):
+        status_code = 0
+
+    class APITimeoutError(Exception):
+        pass
+
+    class APIConnectionError(Exception):
+        pass
 
 
 @dataclass
@@ -54,6 +66,8 @@ class LLMClient:
         api_key = api_key or os.getenv("DASHSCOPE_API_KEY")
         if not api_key:
             raise ValueError("缺少百炼 API Key，请设置 DASHSCOPE_API_KEY 环境变量")
+        if OpenAI is None:
+            raise ImportError("缺少 openai 依赖，请先安装 requirements.txt")
 
         # 主渠道
         self.router_client = OpenAI(api_key=api_key, base_url=base_url)

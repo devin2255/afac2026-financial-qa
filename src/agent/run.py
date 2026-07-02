@@ -58,10 +58,13 @@ def main():
     parser.add_argument("--output", type=str, default=None, help="输出文件路径")
     parser.add_argument("--workers", type=int, default=20, help="并发线程数（默认 20）")
     parser.add_argument("--limit", type=int, default=None, help="只处理前 N 道题，其余随机填充（方便快速测试）")
+    parser.add_argument("--no-retrieval", action="store_true", help="关闭检索证据包，使用旧版文档截断 prompt")
     args = parser.parse_args()
 
     logger = setup_logging()
     config = load_config()
+    if args.no_retrieval:
+        config.setdefault("agent", {})["use_retrieval"] = False
 
     # 加载环境变量
     from src.utils.helpers import load_env

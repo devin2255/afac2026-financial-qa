@@ -10,15 +10,21 @@
 """
 
 import os
-import yaml
 import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover - dependency-light tests
+    yaml = None
+
 
 def load_config(config_path: str = "config/config.yaml") -> Dict[str, Any]:
     """加载 YAML 配置文件"""
+    if yaml is None:
+        raise ImportError("缺少 pyyaml 依赖，请先安装 requirements.txt")
     with open(config_path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 

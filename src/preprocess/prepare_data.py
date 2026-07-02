@@ -74,9 +74,9 @@ def unzip_dataset(zip_path: Path, extract_to: Path) -> None:
 
 def convert_all_pdfs(raw_dir: Path, output_dir: Path, workers: int = 4) -> None:
     """调用 pdf_to_md 批量转换所有 PDF，单任务 60 秒超时。"""
-    from src.preprocess.pdf_to_md import process_pdf
+    from src.preprocess.pdf_to_md import collect_pdf_files, process_pdf
 
-    pdfs = sorted(raw_dir.rglob("*.pdf"))
+    pdfs = collect_pdf_files(raw_dir)
     if not pdfs:
         print(f"未在 {raw_dir} 下找到 PDF 文件，跳过转换。")
         return

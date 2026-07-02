@@ -37,12 +37,41 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
+KNOWN_DOMAINS = {
+    "insurance",
+    "regulatory",
+    "financial_contracts",
+    "financial_reports",
+    "research",
+}
+
+
+def infer_domain_and_doc_id(pdf_path: Path) -> tuple[str, str]:
+    """Infer contest domain and doc_id from a raw PDF path."""
+    pdf_path = Path(pdf_path)
+    parent = pdf_path.parent.name
+    if parent in KNOWN_DOMAINS:
+        return parent, pdf_path.stem
+    grandparent = pdf_path.parent.parent.name
+    if grandparent in KNOWN_DOMAINS:
+        return grandparent, pdf_path.stem
+    return parent, pdf_path.stem
+
+
+def collect_pdf_files(input_dir: Path) -> list[Path]:
+    """Collect PDF files case-insensitively in stable order."""
+    input_dir = Path(input_dir)
+    return sorted(
+        [path for path in input_dir.rglob("*") if path.is_file() and path.suffix.lower() == ".pdf"],
+        key=lambda path: str(path).lower(),
+    )
+
+
 def process_pdf(pdf_path: Path, output_dir: Path) -> dict:
     """处理单个 PDF，按页输出 Markdown。"""
     import pymupdf4llm
 
-    domain = pdf_path.parent.name
-    doc_id = pdf_path.stem
+    domain, doc_id = infer_domain_and_doc_id(pdf_path)
 
     out_dir = output_dir / domain / doc_id
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -105,7 +134,7 @@ def main():
         print(f"错误: 输入目录不存在: {input_dir}", file=sys.stderr)
         return
 
-    pdfs = sorted(input_dir.rglob("*.pdf"))
+    pdfs = collect_pdf_files(input_dir)
     print(f"发现 {len(pdfs)} 个 PDF 文件")
 
     if not pdfs:
