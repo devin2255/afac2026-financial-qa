@@ -36,7 +36,10 @@ agent:
   use_retrieval: true
   use_structured_facts: true
   structured_facts_top_k: 12
-  use_dynamic_memory: true
+  use_dynamic_memory: false
+  use_per_option_routing: false
+  use_coa_lite_fallback: true
+  coa_lite_threshold: 3.0
   memory_compression: true
   compression_threshold: 100000
 

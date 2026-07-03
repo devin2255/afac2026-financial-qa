@@ -50,6 +50,10 @@ class EvidencePacket:
                 items.append(item)
         return items
 
+    def max_score(self) -> float:
+        scores = [item.score for option in self.options.values() for item in option.items]
+        return max(scores) if scores else 0.0
+
     def to_context(self, documents: Mapping[str, str] = None, max_item_chars: int = 900) -> str:
         lines = [f"题目证据包：{self.qid}"]
         
@@ -98,11 +102,14 @@ class EvidenceBuilder:
             )
         retriever = HybridRetriever(chunks)
 
+        n_docs = max(len(documents), 1)
+        top_k = max(n_docs * 5, 20)
+        top_k_per_doc = 5
+
         option_map: dict[str, OptionEvidence] = {}
         for option, option_text in sorted(question.get("options", {}).items()):
             query = self._build_query(question, str(option_text))
-            # Retrieving enough chunks across all docs: use top_k_per_doc=3
-            results = retriever.search(query, top_k=len(documents) * 3, top_k_per_doc=3)
+            results = retriever.search(query, top_k=top_k, top_k_per_doc=top_k_per_doc)
             items = tuple(
                 EvidenceItem(
                     doc_id=result.chunk.doc_id,
@@ -119,7 +126,8 @@ class EvidenceBuilder:
         return EvidencePacket(qid=str(question.get("qid", "")), options=option_map)
 
     def _build_query(self, question: dict, option_text: str) -> str:
-        return " ".join(
+        # 将 "除外" "免除" 等关键字加入 query，强迫检索器关注这些字眼
+        base_query = " ".join(
             part
             for part in [
                 str(question.get("question", "")),
@@ -127,3 +135,4 @@ class EvidenceBuilder:
             ]
             if part
         )
+        return f"{base_query} 免除 不承担 责任免除 除外"

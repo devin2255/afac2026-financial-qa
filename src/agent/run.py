@@ -39,7 +39,10 @@ def process_one(agent: FinancialQAAgent, question: dict, idx: int, total: int) -
             **token_usage,
         }
     except Exception as e:
-        print(f"[{idx+1}/{total}] {qid} ✗ 错误: {e}")
+        try:
+            print(f"[{idx+1}/{total}] {qid} Error: {e}".encode('gbk', 'replace').decode('gbk'))
+        except Exception:
+            pass
         return {
             "qid": qid,
             "answer": "",
@@ -86,9 +89,10 @@ def main():
     else:
         questions = all_questions
 
-    # If the user sets use_dynamic_memory to False to save tokens
+    # 默认关闭 dynamic memory：66 分路径是单次 evidence_prompt 联合推理
     agent = FinancialQAAgent(config)
     agent.use_dynamic_memory = False
+    agent.use_per_option_routing = False
     
     results = {}
 
@@ -126,16 +130,17 @@ def main():
 
     # 统计
     # 先运行后处理规则
-    from scripts.apply_rule_answers import apply_contract_rules
+    from scripts.apply_rule_answers import apply_contract_rules, apply_insurance_rules
     from src.structure.schema import read_jsonl
     try:
         facts_path = Path(config["data"].get("structured_facts_path", "output/structured_facts/all.jsonl"))
+        q_map = {q["qid"]: q for q in all_questions}
         if facts_path.exists():
             facts = read_jsonl(facts_path)
-            # transform questions format for rule solver
-            q_map = {q["qid"]: q for q in all_questions}
-            results, changed = apply_contract_rules(results, q_map, facts)
-            logger.info(f"后处理规则: 已更新 {changed} 道 financial_contracts 题目答案")
+            results, contract_confirmed = apply_contract_rules(results, q_map, facts)
+            logger.info(f"后处理规则: contract 与 LLM 一致确认 {contract_confirmed} 道")
+        results, insurance_changed = apply_insurance_rules(results, q_map, config)
+        logger.info(f"后处理规则: insurance 更新 {insurance_changed} 道")
     except Exception as e:
         logger.warning(f"运行后处理规则失败: {e}")
 

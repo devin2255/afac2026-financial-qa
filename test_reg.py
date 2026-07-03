@@ -15,12 +15,12 @@ def main():
     for q in questions:
         if q['qid'] == 'reg_a_014':
             print(f"Q: {q['question']}")
-            for k, v in q['options'].items():
-                print(f"  {k}: {v}")
-                
-            ans, ev, usage = agent.answer_question(q)
-            print("Answer:", ans)
-            print("Tokens:", usage)
+            
+            evidences = agent._load_evidence(q)
+            documents = {ev.doc_id: ev.content for ev in evidences if ev.content and not ev.content.startswith("[文档")}
+            packet = agent.evidence_builder.build(q, documents)
+            for idx, item in enumerate(packet.unique_items()):
+                print(f"Chunk {idx}: [{item.doc_id}] {item.text[:100].replace(chr(10), ' ')}")
             break
 
 if __name__ == "__main__":

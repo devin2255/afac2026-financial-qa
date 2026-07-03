@@ -85,6 +85,27 @@ class ContextManager:
 class PromptBuilder:
     """提示词构建器（Baseline）"""
 
+    def _generate_exclusion_warning(self, question_text: str) -> str:
+        """根据题目是在问“保障”还是“免责”，动态生成逻辑警告。"""
+        q_lower = question_text.lower()
+        is_asking_exclusion = "免责" in q_lower or "除外" in q_lower or "不承担" in q_lower or "不赔" in q_lower
+        
+        if is_asking_exclusion:
+            return (
+                "【逻辑警告：本题正在询问『免责范围 / 不承担责任的情形』】\n"
+                "1. 仔细阅读原文档的标题！如果某选项描述的情形出现在“责任免除”、“除外责任”或“我们不承担...保险责任”等免责章节中，说明它**属于**免责范围，你必须判断该选项为符合题意（或者 true）。\n"
+                "2. 反之，如果该情形在“保险责任”等保障章节中，说明它**不属于**免责范围，你必须判断为不符合题意（或者 false）。\n"
+                "3. 切勿混淆“免责”与“保障”的逻辑！"
+            )
+        else:
+            return (
+                "【反向陷阱警告：非常重要！】\n"
+                "1. 本题询问的是『保障范围 / 赔偿责任』等正面情形。\n"
+                "2. 仔细阅读原文档的标题！如果某选项描述的情形出现在“责任免除”、“除外责任”或“我们不承担...保险责任”等章节中，即使选项文字与原文高度匹配，你也必须判断该选项为不符合题意（或者 false）！！！\n"
+                "3. 只有在明确写明“承担保险责任”、“给付保险金”的“保险责任”或相关正面保障章节下，才可判为符合题意。\n"
+                "4. 务必区分“文字匹配”与“条款性质”，切勿将免责情形误判为保障情形！"
+            )
+
     def build_prompt(
         self,
         question: Dict,
@@ -109,18 +130,19 @@ class PromptBuilder:
 
         structured_context = self._format_structured_facts(structured_facts or [])
 
+        warning = self._generate_exclusion_warning(question["question"])
         prompt = (
             "你是一位金融文档分析专家。请根据以下提供的文档内容，回答问题。\n"
             "要求：\n"
-            "1. 仔细阅读文档中的相关条款、数据和事实\n"
-            "2. 对每个选项进行独立判断\n"
-            "3. 只输出最终答案字母，不要解释过程\n"
-            "4. 多选题答案按字母顺序排列，不加分隔符\n\n"
+            "1. 仔细阅读文档中的相关条款、数据和事实。\n"
+            f"2. {warning}\n"
+            "3. 只输出一行 JSON，格式为：{\"reasoning\": \"逐步分析过程\", \"answer\": \"最终字母\"}。不要有 Markdown 格式。\n"
+            "4. 多选题 answer 按字母顺序排列，不加分隔符\n\n"
             f"{structured_context}"
             f"{context}\n\n"
             f"问题：{question['question']}\n\n"
             f"选项：\n{options_text}\n\n"
-            f"答案："
+            f"答案 JSON："
         )
         return prompt
 
@@ -139,30 +161,31 @@ class PromptBuilder:
         if answer_format == "multi":
             format_rule = (
                 "多选题必须逐项判断 A/B/C/D，漏选和多选都不得分。"
-                "如果没有直接证据支持某个选项，该选项必须判为 false。"
+                "对于每一个选项，请你在 reasoning 中明确写出：\n(1) 仔细查看你找到的证据所在的章节标题，它是在“保障范围/保险责任”章节还是“责任免除/不承担保险责任”章节？\n(2) 题干问的是“属于保障范围”还是“属于免责情形”？\n(3) 综合判断该选项是否满足题干要求。\n"
                 "请返回 JSON："
-                '{"A": true/false, "B": true/false, "C": true/false, "D": true/false, "answer": "按字母顺序排列"}。'
-                "answer 只能由所有 true 的选项字母组成。"
+                '{"reasoning": "你的逐步分析过程", "A": "符合题意/不符合题意", "B": "符合题意/不符合题意", "C": "符合题意/不符合题意", "D": "符合题意/不符合题意", "answer": "按字母顺序排列"}。'
             )
         elif answer_format == "tf":
-            format_rule = '判断题：返回 JSON，如 {"answer": "A"} 或 {"answer": "B"}，以题目选项含义为准。'
+            format_rule = '判断题：返回 JSON，如 {"reasoning": "你的逐步分析过程", "answer": "A"} 或 {"answer": "B"}，以题目选项含义为准。'
         else:
-            format_rule = '单选题：返回 JSON，如 {"answer": "A"}，只能选择一个大写字母 A/B/C/D。'
+            format_rule = '单选题：返回 JSON，如 {"reasoning": "你的逐步分析过程", "answer": "A"}，只能选择一个大写字母 A/B/C/D。'
 
         structured_context = self._format_structured_facts(structured_facts or [])
 
+        warning = self._generate_exclusion_warning(question["question"])
         return (
             "你是一位金融文档分析专家。请只依据证据包判断选项，不要凭常识补充。\n"
             "要求：\n"
-            "1. 每个选项都要独立核对证据，不要因为前一个选项已正确就停止。\n"
-            "2. 可综合使用所有证据片段判断每个选项；注意否定词、例外条件、年份、金额、比例和条款编号。\n"
-            "3. 只输出一行 JSON，不要输出解释或 Markdown。\n"
-            f"4. {format_rule}\n\n"
+            f"1. {warning}\n"
+            "2. 每个选项都要独立核对证据，并严格比对题干条件（例如否定词、期限、金额、是否免责）。\n"
+            "3. 只输出一行 JSON，不要输出 Markdown 标记。\n"
+            "4. 遇到需要计算或比较的题目，请在 JSON 的 reasoning 字段中给出计算步骤。\n"
+            f"5. {format_rule}\n\n"
             f"{structured_context}"
             f"{evidence_packet.to_context(documents=documents)}\n\n"
             f"问题：{question['question']}\n\n"
             f"选项：\n{options_text}\n\n"
-            "答案："
+            "答案 JSON："
         )
 
     def build_dynamic_option_prompt(
@@ -177,12 +200,14 @@ class PromptBuilder:
     ) -> str:
         """构建动态记忆下，单选项评估提示词"""
         structured_context = self._format_structured_facts(structured_facts or [])
+        warning = self._generate_exclusion_warning(question["question"])
         return (
             f"你是一位金融文档分析专家。请仅依据提供的证据包，评估问题中的选项 {option_letter} 是否正确。\n"
             "要求：\n"
             "1. 只输出一行 JSON，不要输出解释或 Markdown。\n"
-            '2. JSON 格式：{"verdict": true/false, "extracted_fact": "一句话概括支撑该结论的最核心事实证据"}\n'
-            "3. 如果证据不足以支持，判为 false，并提取说明未找到的依据。\n\n"
+            '2. JSON 格式：{"verdict": "符合题意/不符合题意", "extracted_fact": "一句话概括支撑该结论的最核心事实证据"}\n'
+            "3. 如果证据不足以支持，判为 不符合题意，并提取说明未找到的依据。\n"
+            f"4. {warning}\n\n"
             f"【当前工作记忆】\n{working_memory}\n\n"
             f"{structured_context}"
             f"{evidence_packet.to_context(documents=documents)}\n\n"
@@ -276,6 +301,9 @@ class FinancialQAAgent:
         )
         self.use_retrieval = self.config.get("agent", {}).get("use_retrieval", True)
         self.use_dynamic_memory = self.config.get("agent", {}).get("use_dynamic_memory", False)
+        self.use_per_option_routing = self.config.get("agent", {}).get("use_per_option_routing", False)
+        self.use_coa_lite_fallback = self.config.get("agent", {}).get("use_coa_lite_fallback", True)
+        self.coa_lite_threshold = self.config.get("agent", {}).get("coa_lite_threshold", 3.0)
         self.use_structured_facts = self.config.get("agent", {}).get("use_structured_facts", True)
         self.structured_facts_top_k = self.config.get("agent", {}).get("structured_facts_top_k", 12)
         self.doc_registry = DocumentRegistry(
@@ -373,129 +401,219 @@ class FinancialQAAgent:
         # TODO: Implement B split global retrieval
         return []
 
-    def _answer_with_dynamic_memory(
+    @staticmethod
+    def _route_strategy(question: Dict, *, enabled: bool) -> str:
+        """Optional per-option path; off by default because it hurt leaderboard accuracy."""
+        if not enabled:
+            return "single_call"
+        answer_format = question.get("answer_format", "mcq")
+        if answer_format == "multi":
+            return "per_option"
+        if len(question.get("doc_ids", [])) >= 2:
+            return "per_option"
+        return "single_call"
+
+    @staticmethod
+    def _parse_option_verdict(result: dict) -> bool:
+        verdict = result.get("verdict")
+        if isinstance(verdict, bool):
+            return verdict
+        if isinstance(verdict, str):
+            normalized = verdict.strip()
+            if "不符合题意" in normalized or normalized == "不符合":
+                return False
+            if "符合题意" in normalized or normalized == "符合":
+                return True
+        return False
+
+    def _aggregate_verdicts(self, question: Dict, verdicts: Dict[str, bool]) -> str:
+        answer_format = question.get("answer_format", "mcq")
+        true_letters = [letter for letter in sorted(verdicts) if verdicts[letter]]
+
+        if answer_format == "multi":
+            return "".join(true_letters)
+
+        if answer_format in {"mcq", "tf"}:
+            if len(true_letters) == 1:
+                return true_letters[0]
+            if len(true_letters) > 1:
+                return true_letters[0]
+
+        return "A"
+
+    def _should_use_coa_lite(self, evidence_packet: EvidencePacket) -> bool:
+        if not self.use_coa_lite_fallback:
+            return False
+        return evidence_packet.max_score() < self.coa_lite_threshold
+
+    def _answer_per_option(
         self,
         question: Dict,
         documents: Dict[str, str],
         token_usage_stats: TokenUsage,
         structured_facts: Optional[List[StructuredFactItem]] = None,
     ) -> str:
-        """多轮动态记忆压缩评估选项"""
+        """Per-option evaluation with rule aggregation (no redundant final LLM for multi)."""
         options = question.get("options", {})
         answer_format = question.get("answer_format", "mcq")
         self.memory.working_memory.clear()
 
-        verdicts = {}
+        verdicts: Dict[str, bool] = {}
         for opt_letter, opt_text in options.items():
-            # 构建仅包含此选项的假问题
             mock_question = {
                 "question": question["question"],
                 "options": {opt_letter: opt_text},
-                "domain": question.get("domain", "")
+                "domain": question.get("domain", ""),
+                "qid": question.get("qid", ""),
             }
             evidence_packet = self.evidence_builder.build(mock_question, documents)
-            
+
             prompt = self.prompt_builder.build_dynamic_option_prompt(
                 question=question,
                 option_letter=opt_letter,
                 option_text=opt_text,
                 evidence_packet=evidence_packet,
-                working_memory=self.memory.get_compressed_memory(),
+                working_memory=self.memory.get_compressed_memory() if self.use_dynamic_memory else "当前无工作记忆。",
                 structured_facts=structured_facts,
                 documents=documents,
             )
             prompt = self.context_manager.truncate(prompt)
-            
+
             response = self.llm.chat([{"role": "user", "content": prompt}], max_tokens=1024)
             token_usage_stats.prompt_tokens += response.usage.prompt_tokens
             token_usage_stats.completion_tokens += response.usage.completion_tokens
-            
+
             try:
                 raw_json = response.content.strip()
                 if raw_json.startswith("```json"):
                     raw_json = raw_json[7:-3].strip()
+                elif raw_json.startswith("```"):
+                    raw_json = raw_json[3:-3].strip()
                 result = json.loads(raw_json)
-                verdicts[opt_letter] = result.get("verdict", False)
+                verdicts[opt_letter] = self._parse_option_verdict(result)
                 fact = result.get("extracted_fact", "")
-                if fact:
+                if self.use_dynamic_memory and fact:
                     self.memory.add_memory(f"选项 {opt_letter}: {fact}")
             except Exception:
                 verdicts[opt_letter] = False
-                self.memory.add_memory(f"选项 {opt_letter}: (解析失败)")
-                
-        # 最终汇总判定
+                if self.use_dynamic_memory:
+                    self.memory.add_memory(f"选项 {opt_letter}: (解析失败)")
+
+        if answer_format == "multi":
+            return self._aggregate_verdicts(question, verdicts)
+
+        if answer_format in {"mcq", "tf"} and len(verdicts) == len(options):
+            aggregated = self._aggregate_verdicts(question, verdicts)
+            if aggregated in {"A", "B", "C", "D"}:
+                return aggregated
+
         final_prompt = self.prompt_builder.build_dynamic_final_prompt(
             question=question,
-            working_memory=self.memory.get_compressed_memory()
+            working_memory=self.memory.get_compressed_memory(),
         )
         final_prompt = self.context_manager.truncate(final_prompt)
         response = self.llm.chat([{"role": "user", "content": final_prompt}], max_tokens=1024)
         token_usage_stats.prompt_tokens += response.usage.prompt_tokens
         token_usage_stats.completion_tokens += response.usage.completion_tokens
-        
         return self._parse_answer(response, answer_format)
+
+    def _answer_single_call(
+        self,
+        question: Dict,
+        documents: Dict[str, str],
+        evidence: List[Evidence],
+        token_usage_stats: TokenUsage,
+        structured_facts: Optional[List[StructuredFactItem]] = None,
+    ) -> Tuple[str, int]:
+        """Single LLM call with evidence packet (mcq/tf default path)."""
+        retry_count = 0
+        answer_format = question.get("answer_format", "mcq")
+
+        if self.use_retrieval and documents:
+            evidence_packet = self.evidence_builder.build(question, documents)
+            if self._should_use_coa_lite(evidence_packet):
+                answer = self._answer_per_option(
+                    question, documents, token_usage_stats, structured_facts
+                )
+                return answer, retry_count
+            prompt = self.prompt_builder.build_evidence_prompt(
+                question, evidence_packet, structured_facts, documents
+            )
+        else:
+            prompt = self.prompt_builder.build_prompt(
+                question, evidence, self.context_manager, structured_facts
+            )
+        prompt = self.context_manager.truncate(prompt)
+
+        messages = [{"role": "user", "content": prompt}]
+        response = self.llm.chat(messages, max_tokens=4096)
+
+        max_retries = 2
+        while (
+            response.finish_reason in ("content_filter", "length")
+            or not response.content.strip()
+        ) and retry_count < max_retries:
+            retry_count += 1
+            old_max = self.context_manager.max_doc_chars
+            self.context_manager.max_doc_chars = max(1000, old_max // 2)
+            if self.use_retrieval and documents:
+                evidence_packet = self.evidence_builder.build(question, documents)
+                prompt = self.prompt_builder.build_evidence_prompt(
+                    question, evidence_packet, structured_facts, documents
+                )
+            else:
+                prompt = self.prompt_builder.build_prompt(
+                    question, evidence, self.context_manager, structured_facts
+                )
+            prompt = self.context_manager.truncate(prompt)
+            response = self.llm.chat([{"role": "user", "content": prompt}], max_tokens=4096)
+            self.context_manager.max_doc_chars = old_max
+
+        token_usage_stats.prompt_tokens = response.usage.prompt_tokens
+        token_usage_stats.completion_tokens = response.usage.completion_tokens
+        answer = self._parse_answer(response, answer_format)
+        return answer, retry_count
 
     def answer_question(
         self,
         question: Dict,
     ) -> Tuple[str, List[Evidence], Dict]:
         """回答单个问题，返回 (答案, 证据, Token 统计)"""
-        domain = question.get("domain", "")
-        # 1. 加载证据
         evidence = self._load_evidence(question)
-
-        # 2. 构建 prompt
         documents = {
             ev.doc_id: ev.content
             for ev in evidence
             if ev.content and not ev.content.startswith("[文档")
         }
-        
+
         token_usage_stats = TokenUsage()
         retry_count = 0
         answer_format = question.get("answer_format", "mcq")
-        
-        if self.use_dynamic_memory and self.use_retrieval and documents:
-            structured_facts = self._load_structured_facts_for_question(question)
-            answer = self._answer_with_dynamic_memory(question, documents, token_usage_stats, structured_facts)
+
+        structured_facts = self._load_structured_facts_for_question(question)
+
+        if (
+            self.use_dynamic_memory
+            and self.use_retrieval
+            and documents
+            and self._route_strategy(question, enabled=self.use_per_option_routing) == "per_option"
+        ):
+            answer = self._answer_per_option(
+                question, documents, token_usage_stats, structured_facts
+            )
+        elif documents:
+            answer, retry_count = self._answer_single_call(
+                question, documents, evidence, token_usage_stats, structured_facts
+            )
         else:
-            if self.use_retrieval and documents:
-                evidence_packet = self.evidence_builder.build(question, documents)
-                structured_facts = self._load_structured_facts_for_question(question)
-                prompt = self.prompt_builder.build_evidence_prompt(question, evidence_packet, structured_facts, documents)
-            else:
-                structured_facts = self._load_structured_facts_for_question(question)
-                prompt = self.prompt_builder.build_prompt(question, evidence, self.context_manager, structured_facts)
+            prompt = self.prompt_builder.build_prompt(
+                question, evidence, self.context_manager, structured_facts
+            )
             prompt = self.context_manager.truncate(prompt)
-    
-            # 3. 调用 LLM（带重试），直接输出文本答案
-            messages = [{"role": "user", "content": prompt}]
-            response = self.llm.chat(messages, max_tokens=4096)
-    
-            # 检测 content_filter 或空输出，尝试缩短文档重试
-            max_retries = 2
-            while (
-                response.finish_reason in ("content_filter", "length")
-                or not response.content.strip()
-            ) and retry_count < max_retries:
-                retry_count += 1
-                old_max = self.context_manager.max_doc_chars
-                self.context_manager.max_doc_chars = max(1000, old_max // 2)
-                if self.use_retrieval and documents:
-                    evidence_packet = self.evidence_builder.build(question, documents)
-                    structured_facts = self._load_structured_facts_for_question(question)
-                    prompt = self.prompt_builder.build_evidence_prompt(question, evidence_packet, structured_facts, documents)
-                else:
-                    structured_facts = self._load_structured_facts_for_question(question)
-                    prompt = self.prompt_builder.build_prompt(question, evidence, self.context_manager, structured_facts)
-                prompt = self.context_manager.truncate(prompt)
-                response = self.llm.chat([{"role": "user", "content": prompt}], max_tokens=4096)
-                self.context_manager.max_doc_chars = old_max
-            
+            response = self.llm.chat([{"role": "user", "content": prompt}], max_tokens=4096)
             token_usage_stats.prompt_tokens = response.usage.prompt_tokens
             token_usage_stats.completion_tokens = response.usage.completion_tokens
-            # 4. 从内容中提取答案
-            answer = self._parse_answer(response, question.get("answer_format", "mcq"))
+            answer = self._parse_answer(response, answer_format)
 
         token_usage = {
             "prompt_tokens": token_usage_stats.prompt_tokens,
@@ -503,7 +621,6 @@ class FinancialQAAgent:
             "total_tokens": token_usage_stats.total_tokens,
             "retries": retry_count,
         }
-
         return answer, evidence, token_usage
 
     def _load_structured_fact_index(self) -> Optional[StructuredFactIndex]:
@@ -528,7 +645,10 @@ class FinancialQAAgent:
         """从 LLM 响应文本中解析答案"""
 
         raw = (response.content or "").strip()
-        print(f"DEBUG LLM OUTPUT: {raw}")
+        try:
+            print(f"DEBUG LLM OUTPUT: {raw}".encode('gbk', 'replace').decode('gbk'))
+        except Exception:
+            pass
         raw_answer = self._extract_json_answer(raw, answer_format)
         if not raw_answer:
             raw_answer = raw
@@ -559,14 +679,20 @@ class FinancialQAAgent:
             return ""
         if not isinstance(data, dict):
             return ""
+            
         if answer_format == "multi":
-            verdict_letters = [
-                letter
-                for letter in "ABCD"
-                if isinstance(data.get(letter), bool) and data.get(letter) is True
-            ]
-            if verdict_letters:
-                return "".join(verdict_letters)
+            verdict_letters = []
+            for letter in "ABCD":
+                val = data.get(letter)
+                if isinstance(val, bool) and val is True:
+                    verdict_letters.append(letter)
+                elif isinstance(val, str):
+                    if "不符合题意" in val or "不符合" in val or "不" in val or "false" in val.lower():
+                        pass
+                    elif "符合题意" in val or "符合" in val or "true" in val.lower():
+                        verdict_letters.append(letter)
+            # 只有通过我们上面的明确"符合题意"的才能算数！
+            return "".join(verdict_letters) if verdict_letters else ""
         if "answer" in data:
             return str(data["answer"])
         return ""
