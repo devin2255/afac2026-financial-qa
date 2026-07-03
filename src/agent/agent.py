@@ -455,11 +455,7 @@ class FinancialQAAgent:
         retry_count = 0
         answer_format = question.get("answer_format", "mcq")
         
-        # 对多选题开启多轮动态推理（如果整体被关闭，但针对多选我们强制开启以保证准确率）
-        is_multi = (answer_format == "multi")
-        should_use_dynamic = self.use_dynamic_memory or (is_multi and self.use_retrieval)
-        
-        if should_use_dynamic and documents:
+        if self.use_dynamic_memory and self.use_retrieval and documents:
             structured_facts = self._load_structured_facts_for_question(question)
             answer = self._answer_with_dynamic_memory(question, documents, token_usage_stats, structured_facts)
         else:
